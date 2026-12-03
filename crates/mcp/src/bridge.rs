@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::Read as _;
+use std::io::{Read as _, Seek as _, SeekFrom};
 
 use crownos_computer_use_protocol::computer_use::{self as proto};
 use crownos_computer_use_protocol::{ActOutcome, Screenshot, WindowInfo};
@@ -141,6 +141,9 @@ impl Bridge {
             .await
             .call::<proto::screenshot>(&proto::screenshot { window }, vec![sink])
             .await?;
+        // The daemon wrote through a shared file description, so the offset is at the end.
+        file.seek(SeekFrom::Start(0))
+            .map_err(crownos_ipc::Error::Io)?;
         let mut png = Vec::with_capacity(usize::try_from(info.png_bytes).unwrap_or_default());
         file.read_to_end(&mut png).map_err(crownos_ipc::Error::Io)?;
         Ok((info, png))

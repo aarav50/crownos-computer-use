@@ -123,9 +123,9 @@ fn wait<S: WorkerState>(
     state: &mut S,
     wake: &OwnedFd,
 ) -> Result<(), WaylandError> {
-    queue.flush()?;
+    tolerate_would_block(queue.flush())?;
     queue.dispatch_pending(state)?;
-    queue.flush()?;
+    tolerate_would_block(queue.flush())?;
     let Some(guard) = queue.prepare_read() else {
         return Ok(());
     };
@@ -146,10 +146,25 @@ fn wait<S: WorkerState>(
         let _ = rustix::io::read(wake, &mut [0_u8; 8]);
     }
     if wayland_ready {
-        guard.read()?;
+        tolerate_would_block(guard.read().map(|_| ()))?;
     } else {
         drop(guard);
     }
     queue.dispatch_pending(state)?;
     Ok(())
+}
+
+/// A full socket on flush, or a wakeup with no complete message on read, is
+/// not a lost connection: the next poll round continues.
+fn tolerate_would_block(
+    result: Result<(), wayland_client::backend::WaylandError>,
+) -> Result<(), WaylandError> {
+    match result {
+        Err(wayland_client::backend::WaylandError::Io(err))
+            if err.kind() == std::io::ErrorKind::WouldBlock =>
+        {
+            Ok(())
+        }
+        other => Ok(other?),
+    }
 }
